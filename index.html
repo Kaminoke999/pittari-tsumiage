@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f4f1ea">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="robots" content="noindex">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<title>ぴったり積み上げ</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { min-height: 100vh; }
+  body {
+    font-family: "Yu Gothic UI", "Meiryo", sans-serif;
+    background: #f4f1ea; color: #333;
+    display: flex; flex-direction: column; align-items: center;
+    padding: 8px 0;
+  }
+  header { text-align: center; line-height: 1.1; }
+  #score { font-size: 44px; font-weight: bold; }
+  #score small { font-size: 16px; margin-left: 4px; }
+  #best { font-size: 14px; color: #666; }
+  #message { min-height: 24px; margin: 2px 0; font-size: 18px; font-weight: bold; color: #c0392b; text-align: center; }
+  #field {
+    position: relative; overflow: hidden;
+    width: min(92vw, 360px); height: 340px; flex: none;
+    background-color: #dfe9f3; border: 2px solid #8aa; border-radius: 6px;
+    isolation: isolate; /* 星や旗の z-index が場の外へ漏れないようにする */
+    transition: background-color .8s;
+    touch-action: manipulation; user-select: none; -webkit-user-select: none;
+    cursor: pointer;
+  }
+  .layer { position: absolute; height: 28px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.25); }
+  #guide {
+    position: absolute; left: 0; right: 0; top: 30%; text-align: center;
+    font-size: 20px; color: #456; pointer-events: none;
+  }
+  .cut { animation: fall 0.6s ease-in forwards; pointer-events: none; }
+  @keyframes fall {
+    from { transform: translateY(0); opacity: 1; }
+    to { transform: translateY(260px); opacity: 0; }
+  }
+  /* 空：段数で変わる。0 昼 / 1 夕方 / 2 夜 / 3 宇宙 */
+  #field[data-sky="1"] { background-color: #f6cf9f; }
+  #field[data-sky="2"] { background-color: #26335e; }
+  #field[data-sky="3"] { background-color: #0d0f24; }
+  #field::before {
+    content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0;
+    z-index: -2; pointer-events: none; opacity: 0;
+    background-image:
+      radial-gradient(1.5px 1.5px at 20px 30px, #fff, transparent),
+      radial-gradient(1px 1px at 70px 90px, #fff, transparent),
+      radial-gradient(1.5px 1.5px at 130px 50px, #fff, transparent),
+      radial-gradient(1px 1px at 180px 130px, #fff, transparent),
+      radial-gradient(1px 1px at 40px 150px, #fff, transparent);
+    background-size: 200px 180px;
+  }
+  #field[data-sky="2"]::before, #field[data-sky="3"]::before { animation: twinkle 3s ease-in-out infinite; }
+  @keyframes twinkle { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
+  #field[data-sky="2"] .layer, #field[data-sky="3"] .layer { box-shadow: inset 0 0 0 1px rgba(255,255,255,.85); }
+
+  /* れんぞくぴったり：置いた段が少しつぶれて光る */
+  .layer.glow { transform-origin: bottom; animation: bump .35s; }
+  @keyframes bump { 0% { transform: scaleY(1); } 40% { transform: scaleY(.8); } 100% { transform: scaleY(1); } }
+  .layer.glow::after {
+    content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0;
+    background: #fff; pointer-events: none; opacity: 0;
+    animation: flash .5s ease-out forwards;
+  }
+  @keyframes flash { from { opacity: calc(.35 + var(--g) * .1); } to { opacity: 0; } }
+
+  /* ベストの旗（CSS だけで描く） */
+  #flag { position: absolute; right: 6px; width: 18px; height: 28px; z-index: -1; transform-origin: bottom left; }
+  #flag[hidden] { display: none; }
+  #flag::before { content: ""; position: absolute; left: 0; top: 0; width: 2px; height: 28px; background: #333; }
+  #flag::after {
+    content: ""; position: absolute; left: 2px; top: 1px; width: 0; height: 0;
+    border-left: 16px solid #e74c3c; border-top: 7px solid transparent; border-bottom: 7px solid transparent;
+  }
+  #field[data-sky="2"] #flag::before, #field[data-sky="3"] #flag::before { background: #fff; }
+  #flag.down { animation: flagdown .6s forwards; }
+  @keyframes flagdown { from { transform: rotate(0); opacity: 1; } to { transform: rotate(90deg); opacity: 0; } }
+
+  /* 紙ふぶき（ベストを越えたとき） */
+  #confetti { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 3; pointer-events: none; overflow: hidden; }
+  #confetti .piece { position: absolute; top: -12px; width: 8px; height: 8px; animation: confetti 1.2s ease-in forwards; }
+  @keyframes confetti { from { transform: translateY(0) rotate(0); opacity: 1; } to { transform: translateY(380px) rotate(540deg); opacity: .9; } }
+
+  @media (prefers-reduced-motion: reduce) {
+    .layer.glow { animation: none; }
+    #field[data-sky="2"]::before, #field[data-sky="3"]::before { animation: none; opacity: .8; }
+    #flag.down { animation: none; opacity: 0; }
+  }
+
+  #again {
+    margin-top: 8px; font-size: 18px; padding: 8px 24px;
+    border: 2px solid #345; border-radius: 6px; background: #fff; cursor: pointer;
+  }
+  #again[hidden] { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <div id="score"><span id="scoreNum">0</span><small>だん</small></div>
+  <div id="best">ベスト 0</div>
+</header>
+<div id="message" role="status"></div>
+<div id="field">
+  <div id="guide">タップか Space でとめる</div>
+</div>
+<button id="again" type="button" hidden>もう一度</button>
+
+<script>
+/* STACK-LOGIC-START */
+(function (root) {
+  "use strict";
+  // 座標は「場の幅 300」を基準にした論理単位。表示側で % に直す。
+  var FIELD = 300;
+  var START_WIDTH = 150;
+  var TOL = 4;            // これ以内のずれは「ぴったり」にする（遊びやすさのため）
+  var MIN_WIDTH = 1;      // 重なりがこれ未満なら終わり（細すぎる段を避ける）
+  var BASE_SPEED = 100;
+  var EASY_LAYERS = 3;    // 最初の数段は速くしない
+  var SPEED_STEP = 12;
+  var MAX_SPEED = 400;
+  var MAX_DT = 0.05;      // タブ復帰などで dt が大きくても、一気に飛ばさない
+  var CAMERA_ROW = 7;
+  var COMBO_EVERY = 3;    // ぴったりが続いて、この回数ごとに段が少し広がる
+  var GROW = 10;          // 広がる幅（START_WIDTH までが上限）
+
+  function newGame() {
+    return {
+      layers: [{ x: (FIELD - START_WIDTH) / 2, width: START_WIDTH }],
+      moving: { x: 0, width: START_WIDTH, dir: 1 },
+      score: 0, over: false, lastCut: null, lastPerfect: false, combo: 0
+    };
+  }
+
+  function speedFor(score) {
+    return Math.min(MAX_SPEED, BASE_SPEED + SPEED_STEP * Math.max(0, score - EASY_LAYERS));
+  }
+
+  // 引数の state は書き換えず、新しい state を返す。
+  function step(state, dt) {
+    if (state.over || typeof dt !== "number" || !(dt > 0)) return state;
+    dt = Math.min(dt, MAX_DT);
+    var w = state.moving.width;
+    var max = FIELD - w;
+    var dir = state.moving.dir;
+    var x = state.moving.x + dir * speedFor(state.score) * dt;
+    // 1回の移動で端を越えた分は、折り返して戻す（while は念のため）
+    while (x > max || x < 0) {
+      if (x > max) { x = 2 * max - x; dir = -1; }
+      else { x = -x; dir = 1; }
+    }
+    // ちょうど端に着いたときは位置はそのままで向きだけ変える
+    if (x === max) dir = -1;
+    else if (x === 0) dir = 1;
+    return {
+      layers: state.layers,
+      moving: { x: x, width: w, dir: dir },
+      score: state.score, over: state.over,
+      lastCut: state.lastCut, lastPerfect: state.lastPerfect,
+      combo: state.combo
+    };
+  }
+
+  function place(state) {
+    if (state.over) return state;
+    var prev = state.layers[state.layers.length - 1];
+    var m = state.moving;
+    var placed, cut, perfect, combo = 0;
+    if (Math.abs(m.x - prev.x) <= TOL) {
+      placed = { x: prev.x, width: prev.width };
+      cut = null;
+      perfect = true;
+      // combo の無い・数でない state でも動くように、数でなければ 0 とみなす
+      var prevCombo = typeof state.combo === "number" && state.combo > 0 ? state.combo : 0;
+      combo = prevCombo + 1;
+      var grow = Math.min(GROW, START_WIDTH - placed.width);
+      if (combo % COMBO_EVERY === 0 && grow > 0) {
+        var gx = placed.x - grow / 2;
+        placed = { x: Math.max(0, Math.min(FIELD - placed.width - grow, gx)), width: placed.width + grow };
+      }
+    } else {
+      var left = Math.max(m.x, prev.x);
+      var right = Math.min(m.x + m.width, prev.x + prev.width);
+      var overlap = right - left;
+      if (overlap < MIN_WIDTH) {
+        return {
+          layers: state.layers, moving: m, score: state.score, over: true,
+          lastCut: { x: m.x, width: m.width }, lastPerfect: false, combo: 0
+        };
+      }
+      placed = { x: left, width: overlap };
+      // はみ出した側（左か右）の切れた部分
+      cut = m.x < prev.x
+        ? { x: m.x, width: prev.x - m.x }
+        : { x: right, width: m.x + m.width - right };
+      perfect = false;
+    }
+    var score = state.score + 1;
+    var movingNext = score % 2 === 0
+      ? { x: 0, width: placed.width, dir: 1 }
+      : { x: FIELD - placed.width, width: placed.width, dir: -1 };
+    return {
+      layers: state.layers.concat([placed]),
+      moving: movingNext,
+      score: score, over: false, lastCut: cut, lastPerfect: perfect, combo: combo
+    };
+  }
+
+  // 高く積んだら下の段を画面の外へ送る（段数ぶんだけずらす）
+  function cameraOffset(score) {
+    return Math.max(0, score - CAMERA_ROW);
+  }
+
+  // localStorage の値は信用しない。数字だけの文字列のときだけ使う。
+  function parseBest(str) {
+    return typeof str === "string" && /^\d{1,6}$/.test(str) ? parseInt(str, 10) : 0;
+  }
+
+  function nextBest(best, score) {
+    return Math.max(best, score);
+  }
+
+  // 空の段階。数でない・負は 0（昼）にする。
+  function skyFor(score) {
+    if (!(score >= 8)) return 0;
+    if (score < 16) return 1;
+    if (score < 25) return 2;
+    return 3;
+  }
+
+  // ベストの旗を出す行（場の下から数えた行）。見えない・出さないときは null。
+  // best を越えたあとは出さない（越えた時点で倒れる）。上限 11 は場の高さに収まる行数。
+  function flagRow(best, score) {
+    if (typeof best !== "number" || !Number.isInteger(best) || best < 1) return null;
+    if (typeof score !== "number" || !(score <= best)) return null;
+    var row = best - cameraOffset(score);
+    return row >= 1 && row <= 11 ? row : null;
+  }
+
+  // 今回の1手でベストを越えたか（越えるのは1回だけ。best 0 は初回なので祝わない）
+  function passedBest(prevScore, score, best) {
+    return best > 0 && prevScore <= best && score > best;
+  }
+
+  root.StackLogic = {
+    FIELD: FIELD, newGame: newGame, speedFor: speedFor, step: step,
+    place: place, cameraOffset: cameraOffset, parseBest: parseBest, nextBest: nextBest,
+    skyFor: skyFor, flagRow: flagRow, passedBest: passedBest
+  };
+})(globalThis);
+/* STACK-LOGIC-END */
+
+(function () {
+  "use strict";
+  var L = globalThis.StackLogic;
+  var ROW_H = 28;
+  var BEST_KEY = "pittari-stack-best";
+  var field = document.getElementById("field");
+  var scoreNum = document.getElementById("scoreNum");
+  var bestEl = document.getElementById("best");
+  var guide = document.getElementById("guide");
+  var message = document.getElementById("message");
+  var again = document.getElementById("again");
+
+  var state = L.newGame();
+  var best = 0;
+  var rafId = null;
+  var lastTime = null;
+  var msgTimer = null;
+  var focusTimer = null;
+  var layerEls = [];
+  var movingRow = -1;
+  var movingEl = document.createElement("div");
+  movingEl.className = "layer";
+  field.appendChild(movingEl);
+  // 追加する順番は動くブロックの次（field.children[1] は動くブロックのまま）
+  var flagEl = document.createElement("div");
+  flagEl.id = "flag";
+  flagEl.hidden = true;
+  field.appendChild(flagEl);
+  var confettiEl = document.createElement("div");
+  confettiEl.id = "confetti";
+  field.appendChild(confettiEl);
+  var confettiTimer = null;
+
+  function reducedMotion() {
+    return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+
+  function loadBest() {
+    try { return L.parseBest(localStorage.getItem(BEST_KEY)); } catch (e) { return 0; }
+  }
+  function saveBest(n) {
+    try { localStorage.setItem(BEST_KEY, String(n)); } catch (e) { /* 保存できなくても遊べる */ }
+  }
+
+  function pct(v) { return (v / L.FIELD * 100) + "%"; }
+  function colorFor(row) { return "hsl(" + ((row * 25) % 360) + ",70%,55%)"; }
+  function placeEl(el, rect, row) {
+    el.style.left = pct(rect.x);
+    el.style.width = pct(rect.width);
+    el.style.bottom = ((row - L.cameraOffset(state.score)) * ROW_H) + "px";
+  }
+
+  function renderLayers() {
+    layerEls.forEach(function (el) { el.remove(); });
+    layerEls = [];
+    var cam = L.cameraOffset(state.score);
+    state.layers.forEach(function (rect, i) {
+      if (i < cam) return;
+      var el = document.createElement("div");
+      el.className = "layer";
+      placeEl(el, rect, i);
+      el.style.background = colorFor(i);
+      field.appendChild(el);
+      layerEls.push(el);
+    });
+    renderMoving();
+    scoreNum.textContent = String(state.score);
+    field.dataset.sky = String(L.skyFor(state.score));
+    var row = L.flagRow(best, state.score);
+    if (row !== null) {
+      flagEl.hidden = false;
+      flagEl.style.bottom = (row * ROW_H) + "px";
+      flagEl.classList.remove("down");
+    } else if (!flagEl.classList.contains("down")) {
+      flagEl.hidden = true;
+    }
+  }
+
+  function renderMoving() {
+    var row = state.layers.length;
+    movingEl.hidden = state.over;
+    placeEl(movingEl, state.moving, row);
+    // 色は段が変わったときだけ設定する（毎フレームは触らない）
+    if (row !== movingRow) {
+      movingEl.style.background = colorFor(row);
+      movingRow = row;
+    }
+  }
+
+  function showMessage(text, ms) {
+    clearTimeout(msgTimer);
+    message.textContent = text;
+    if (ms) msgTimer = setTimeout(function () { message.textContent = ""; }, ms);
+  }
+
+  function spawnCut(cut, row) {
+    if (!cut) return;
+    if (reducedMotion()) return;
+    var el = document.createElement("div");
+    el.className = "layer cut";
+    placeEl(el, cut, row);
+    el.style.background = colorFor(row);
+    var remove = function () { el.remove(); };
+    el.addEventListener("animationend", remove);
+    setTimeout(remove, 800); // animationend が来ない環境の保険
+    field.appendChild(el);
+  }
+
+  function spawnConfetti() {
+    if (reducedMotion()) return;
+    confettiEl.textContent = "";
+    for (var i = 0; i < 24; i++) {
+      var p = document.createElement("div");
+      p.className = "piece";
+      p.style.left = (Math.random() * 96) + "%";
+      p.style.background = colorFor(i);
+      p.style.animationDelay = (Math.random() * 0.3) + "s";
+      confettiEl.appendChild(p);
+    }
+    clearTimeout(confettiTimer);
+    confettiTimer = setTimeout(function () { confettiEl.textContent = ""; }, 1800);
+  }
+
+  function doPlace() {
+    if (state.over) return;
+    var prevScore = state.score;
+    var row = state.layers.length;
+    var next = L.place(state);
+    if (next === state) return;
+    state = next;
+    guide.hidden = true;
+    spawnCut(state.lastCut, row);
+    if (state.over) {
+      finish();
+      return;
+    }
+    // 旗を倒す印は renderLayers より前に付ける（越えた直後は flagRow が null になり、旗が隠れてしまうため）
+    var passed = L.passedBest(prevScore, state.score, best);
+    if (passed) {
+      flagEl.classList.add("down");
+      // カメラが動いた分、倒れる旗の位置も合わせる（見えない行なら今の位置のまま）
+      var flagNow = best - L.cameraOffset(state.score);
+      if (flagNow >= 1) flagEl.style.bottom = (flagNow * ROW_H) + "px";
+    }
+    renderLayers();
+    if (passed) spawnConfetti();
+    if (state.lastPerfect) {
+      var top = layerEls[layerEls.length - 1];
+      top.classList.add("glow");
+      top.style.setProperty("--g", String(Math.min(state.combo, 5)));
+      showMessage(state.combo >= 2 ? state.combo + "れんぞく！" : "ぴったり！", 600);
+    }
+  }
+
+  function finish() {
+    stopLoop();
+    renderLayers();
+    var text = state.score + " だん！";
+    if (state.score > best) {
+      best = L.nextBest(best, state.score);
+      saveBest(best);
+      bestEl.textContent = "ベスト " + best;
+      text += " ベスト更新！";
+    }
+    showMessage(text, 0);
+    again.hidden = false;
+    clearTimeout(focusTimer);
+    focusTimer = setTimeout(function () { again.focus(); }, 500);
+  }
+
+  function frame(t) {
+    rafId = null;
+    if (state.over) return;
+    var dt = 0;
+    if (lastTime !== null && typeof t === "number") dt = (t - lastTime) / 1000;
+    if (typeof t === "number") lastTime = t;
+    state = L.step(state, dt);
+    renderMoving();
+    rafId = requestAnimationFrame(frame);
+  }
+
+  function startLoop() {
+    stopLoop(); // 二重ループ防止
+    rafId = requestAnimationFrame(frame);
+  }
+  function stopLoop() {
+    if (rafId !== null) cancelAnimationFrame(rafId);
+    rafId = null;
+    lastTime = null;
+  }
+
+  function start() {
+    clearTimeout(focusTimer);
+    state = L.newGame();
+    field.querySelectorAll(".cut").forEach(function (el) { el.remove(); });
+    clearTimeout(confettiTimer);
+    confettiEl.textContent = "";
+    flagEl.classList.remove("down");
+    guide.hidden = false;
+    again.hidden = true;
+    showMessage("", 0);
+    renderLayers();
+    startLoop();
+  }
+
+  field.addEventListener("pointerdown", function (e) {
+    if (!e.isPrimary || e.button !== 0) return;
+    doPlace();
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.repeat || e.isComposing) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key !== " " && e.key !== "Enter") return;
+    if (e.target && e.target.tagName === "BUTTON") return;
+    if (state.over) return;
+    e.preventDefault();
+    doPlace();
+  });
+
+  again.addEventListener("click", start);
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) stopLoop();
+    else if (!state.over) startLoop();
+  });
+
+  best = loadBest();
+  bestEl.textContent = "ベスト " + best;
+  start();
+})();
+
+// ホーム画面用の Service Worker。file:// では使えない（http(s) のときだけ登録する）。
+// scope は指定しない（sw.js と同じ場所の下だけが対象になる）。
+if ((location.protocol === "http:" || location.protocol === "https:") && "serviceWorker" in navigator) {
+  window.addEventListener("load", function () {
+    navigator.serviceWorker.register("sw.js").catch(function () { /* 登録できなくても遊べる */ });
+  });
+}
+</script>
+</body>
+</html>
