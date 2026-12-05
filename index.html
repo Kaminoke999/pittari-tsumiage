@@ -14,12 +14,17 @@
 <style>
   * { box-sizing: border-box; }
   html, body { margin: 0; }
+  /* 画面のどこをタップしても置ける。遊んでいる間は指のなぞりでスクロールさせない */
+  html { touch-action: manipulation; }
+  html.playing { touch-action: none; }
   body { min-height: 100vh; }
   body {
     font-family: "Yu Gothic UI", "Meiryo", sans-serif;
     background: #f4f1ea; color: #333;
     display: flex; flex-direction: column; align-items: center;
     padding: 8px 0;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
   }
   header { text-align: center; line-height: 1.1; }
   #score { font-size: 44px; font-weight: bold; }
@@ -32,7 +37,6 @@
     background-color: #dfe9f3; border: 2px solid #8aa; border-radius: 6px;
     isolation: isolate; /* 星や旗の z-index が場の外へ漏れないようにする */
     transition: background-color .8s;
-    touch-action: manipulation; user-select: none; -webkit-user-select: none;
     cursor: pointer;
   }
   .layer { position: absolute; height: 28px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.25); }
@@ -413,6 +417,13 @@
     }
   }
 
+  // 終わらせたタップの続き（互換 click）が、出たばかりの「もう一度」に当たらないようにする待ち時間
+  var AGAIN_GUARD_MS = 400;
+  var finishedAt = -Infinity;
+  // 別のアプリから戻った直後のタップは無視する
+  var RESUME_GUARD_MS = 300;
+  var ignoreTapUntil = 0;
+
   function finish() {
     stopLoop();
     renderLayers();
@@ -426,7 +437,20 @@
     showMessage(text, 0);
     again.hidden = false;
     clearTimeout(focusTimer);
-    focusTimer = setTimeout(function () { again.focus(); }, 500);
+    document.documentElement.classList.remove("playing");
+    finishedAt = performance.now();
+    focusTimer = setTimeout(function () {
+      again.scrollIntoView({ block: "nearest" }); // 横向きでも「もう一度」を画面内へ
+      again.focus();
+    }, 500);
+  }
+
+  // 場の下の端が画面の外に出ないようにする（横向きなど低い画面で、置く場所が見えなくなるのを防ぐ）
+  function keepFieldInView() {
+    var r = field.getBoundingClientRect();
+    if (r.bottom > window.innerHeight) {
+      window.scrollTo(0, window.scrollY + r.bottom - window.innerHeight + 4);
+    }
   }
 
   function frame(t) {
@@ -461,12 +485,22 @@
     again.hidden = true;
     showMessage("", 0);
     renderLayers();
+    document.documentElement.classList.add("playing");
+    keepFieldInView();
     startLoop();
   }
 
-  field.addEventListener("pointerdown", function (e) {
+  // 画面のどこをタップしても置く。ボタン・リンク・入力欄は本来の動きを優先する
+  document.addEventListener("pointerdown", function (e) {
     if (!e.isPrimary || e.button !== 0) return;
+    if (performance.now() < ignoreTapUntil) return;
+    var t = e.target;
+    if (t && t.closest && t.closest("button, a, input, select, textarea, label")) return;
     doPlace();
+  });
+
+  window.addEventListener("resize", function () {
+    if (!state.over) keepFieldInView();
   });
 
   document.addEventListener("keydown", function (e) {
@@ -479,11 +513,17 @@
     doPlace();
   });
 
-  again.addEventListener("click", start);
+  again.addEventListener("click", function () {
+    if (performance.now() - finishedAt < AGAIN_GUARD_MS) return;
+    start();
+  });
 
   document.addEventListener("visibilitychange", function () {
     if (document.hidden) stopLoop();
-    else if (!state.over) startLoop();
+    else {
+      ignoreTapUntil = performance.now() + RESUME_GUARD_MS;
+      if (!state.over) startLoop();
+    }
   });
 
   best = loadBest();
