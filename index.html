@@ -124,6 +124,14 @@
     border: 2px solid #345; border-radius: 6px; background: #fff; cursor: pointer;
   }
   #again[hidden] { display: none; }
+
+  /* 横向きのスマホ：遊べないので、たてにしてもらう案内で全体を覆う（判定は JS の matchMedia が class turned を付ける） */
+  #turn {
+    display: none; position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 10;
+    background: #f4f1ea; flex-direction: column; align-items: center; justify-content: center;
+  }
+  #turn p { margin: 8px 0 0; font-size: 20px; font-weight: bold; color: #345; }
+  html.turned #turn { display: flex; }
 </style>
 </head>
 <body>
@@ -179,6 +187,17 @@
 </svg><div id="wanSay" hidden></div></div>
 </div>
 <button id="again" type="button" hidden>もう一度</button>
+<div id="turn" role="alert">
+  <svg viewBox="0 0 120 80" width="180" height="120">
+    <rect x="6" y="28" width="36" height="22" rx="4" fill="none" stroke="#345" stroke-width="3"/>
+    <circle cx="37" cy="39" r="1.8" fill="#345"/>
+    <path d="M46 26 Q 60 6 76 22" fill="none" stroke="#345" stroke-width="3" stroke-linecap="round"/>
+    <path d="M80 26 L 70 24 L 76 14 Z" fill="#345"/>
+    <rect x="84" y="14" width="22" height="36" rx="4" fill="none" stroke="#345" stroke-width="3"/>
+    <circle cx="95" cy="45" r="1.8" fill="#345"/>
+  </svg>
+  <p>スマホを たてにしてね</p>
+</div>
 
 <script>
 /* STACK-LOGIC-START */
@@ -671,19 +690,32 @@
     clearTimeout(focusTimer);
     document.documentElement.classList.remove("playing");
     finishedAt = performance.now();
-    focusTimer = setTimeout(function () {
-      again.scrollIntoView({ block: "nearest" }); // 横向きでも「もう一度」を画面内へ
-      again.focus();
-    }, 500);
+    focusTimer = setTimeout(focusAgain, 500);
   }
 
-  // 場の下の端が画面の外に出ないようにする（横向きなど低い画面で、置く場所が見えなくなるのを防ぐ）
+  // 終わったあと「もう一度」を画面内へ出してフォーカスする。横向きの案内が出ている間は何もしない
+  // （案内の下でスクロールやフォーカスが動かないように。縦に戻ったときに onTurnedChange がもう一度呼ぶ）
+  function focusAgain() {
+    if (turned() || again.hidden) return;
+    again.scrollIntoView({ block: "nearest" }); // 背の低い画面でも「もう一度」を画面内へ
+    again.focus();
+  }
+
+  // 場の下の端が画面の外に出ないようにする（PC の小さいウィンドウなど背の低い画面で、置く場所が見えなくなるのを防ぐ）
   function keepFieldInView() {
+    if (turned()) return;
     var r = field.getBoundingClientRect();
     if (r.bottom > window.innerHeight) {
       window.scrollTo(0, window.scrollY + r.bottom - window.innerHeight + 4);
     }
   }
+
+  // スマホを横にしたとき（背が低く、指で触る画面の横向き）は遊ばせない。判定の文字列はここだけ。
+  var TURNED_QUERY = "(orientation: landscape) and (max-height: 500px) and (pointer: coarse)";
+  var turnedMq = window.matchMedia ? window.matchMedia(TURNED_QUERY) : null;
+  function turned() { return !!(turnedMq && turnedMq.matches); }
+  function canRun() { return !document.hidden && !turned(); }
+  function syncTurned() { document.documentElement.classList.toggle("turned", turned()); }
 
   function frame(t) {
     rafId = null;
@@ -700,6 +732,7 @@
 
   function startLoop() {
     stopLoop(); // 二重ループ防止
+    if (state.over || !canRun()) return;
     rafId = requestAnimationFrame(frame);
   }
   function stopLoop() {
@@ -730,6 +763,7 @@
 
   // 画面のどこをタップしても置く。ボタン・リンク・入力欄は本来の動きを優先する
   document.addEventListener("pointerdown", function (e) {
+    if (turned()) return;
     if (!e.isPrimary || e.button !== 0) return;
     if (performance.now() < ignoreTapUntil) return;
     var t = e.target;
@@ -743,6 +777,7 @@
   });
 
   document.addEventListener("keydown", function (e) {
+    if (turned()) return;
     if (e.repeat || e.isComposing) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key !== " " && e.key !== "Enter") return;
@@ -753,6 +788,7 @@
   });
 
   again.addEventListener("click", function () {
+    if (turned()) return;
     if (performance.now() - finishedAt < AGAIN_GUARD_MS) return;
     start();
   });
@@ -764,6 +800,19 @@
       if (!state.over) startLoop();
     }
   });
+
+  function onTurnedChange() {
+    syncTurned();
+    if (turned()) { stopLoop(); return; }
+    ignoreTapUntil = performance.now() + RESUME_GUARD_MS; // たてに戻した指のタップで置かない
+    if (!state.over) startLoop();
+    else if (document.activeElement !== again) focusAgain();
+  }
+  if (turnedMq) {
+    if (turnedMq.addEventListener) turnedMq.addEventListener("change", onTurnedChange);
+    else if (turnedMq.addListener) turnedMq.addListener(onTurnedChange); // 古い Safari
+  }
+  syncTurned();
 
   best = loadBest();
   bestEl.textContent = "ベスト " + best;
