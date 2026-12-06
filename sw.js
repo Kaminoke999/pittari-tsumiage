@@ -2,7 +2,7 @@
 // 「ぴったり積み上げ」の Service Worker。ホーム画面から開いたとき、オフラインでも遊べるようにする。
 // VERSION の値は tools/build_dist.py が中身のハッシュで置き換える（版が変わると古いキャッシュは消える）。
 // このファイルは同じ場所・同じ名前で置き続けること（tools/運用メモ.md を参照）。
-var VERSION = "99ded5297658";
+var VERSION = "02ed3f4b8783";
 // scope（このサイトの範囲）を名前に入れる。同じオリジンの別の場所に置いた同じアプリの SW のキャッシュを、消してしまわないため。
 var PREFIX = "pittari-stack-" + self.registration.scope + "-";
 var CACHE = PREFIX + VERSION;

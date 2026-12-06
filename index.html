@@ -98,10 +98,10 @@
   /* つみわん：段と動く段の後ろ（z-index -1）に置く。#behind の中は 旗 → 犬 → ふきだし の順 */
   #behind { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: -1; pointer-events: none; }
   #wan {
-    position: absolute; left: calc(var(--c) - 36px); bottom: 23px;
+    position: absolute; left: 0; bottom: 51px; /* left・bottom は JS が px で書く */
     transform-origin: 36px 45px; pointer-events: none; overflow: visible;
   }
-  #wan.down { transform: translate(-25px, -17px) rotate(90deg); transition: transform .4s ease-out; }
+  #wan.down { transform: translate(-25px, -17px) rotate(90deg); transition: transform .4s ease-out, left .3s, bottom .3s; }
   #wanSay {
     position: absolute; width: 160px; padding: 3px 0; font-size: 14px; white-space: nowrap; text-align: center;
     background: #fff; color: #333; border: 2px solid #345; border-radius: 10px; pointer-events: none;
@@ -317,7 +317,7 @@
   }
 
   // ---- つみわん（犬）の動き。時間 t・clock は秒、y は下向きが正の px ----
-  var HOP_T = 0.25, HOP_H = 12;            // 飛び乗り：かかる時間と、跳ね上がる高さ
+  var HOP_T = 0.25, HOP_H = 24;            // 飛び乗り：かかる時間と、山の高さ。rise=0 なら HOP_H（24px）、rise=28（1段ぶん）なら着地点より約12px 上がる
   var WAG_T = 0.5, WAG_DEG = 20, WAG_HZ = 4; // ぴったりのしっぽふり
   var SURPRISE_T = 0.6;                    // はみ出したときの「びっくり」の目
   var TIPTOE_W = 40, TIPTOE_LIFT = 3;      // 段の幅がこれ未満だとつま先立ち
@@ -329,18 +329,13 @@
     return score - cameraOffset(score);
   }
 
-  // 1手で一番上の段が何行ぶん上へ動いたか（カメラが動く間は 0）
-  function wanRise(prev, score) {
-    return topRow(score) - topRow(prev);
-  }
-
   function isNum(v) { return typeof v === "number" && v === v; }
 
   // 引数の w は書き換えず、新しい物を返す。dt が不正なら同じ物を返す。
   function wanTick(w, dt) {
     if (!isNum(dt) || !(dt > 0)) return w;
     dt = Math.min(dt, WAN_MAX_DT);
-    return { reaction: w.reaction, t: w.t + dt, rise: w.rise, clock: w.clock + dt };
+    return { reaction: w.reaction, t: w.t + dt, rise: w.rise, clock: w.clock + dt, x0: w.x0 };
   }
 
   function wanValid(w) {
@@ -349,13 +344,25 @@
       typeof w.t === "number" && typeof w.rise === "number" && typeof w.clock === "number";
   }
 
+  // 飛び乗る反応：開始の hop、ぴったりの perfect、はみ出しの cut
+  function wanIsHop(w) {
+    return w.reaction === "hop" || w.reaction === "perfect" || w.reaction === "cut";
+  }
+
+  // 犬の今の x（場の幅 300 の座標）。飛び乗りの最中は、飛び始めの x0 から「今の」target
+  // （動く段の中心）へ寄っていく。target は毎コマ動くので、毎コマ引数で受け取る。
+  function wanX(w, target, reduce) {
+    if (!wanValid(w) || !isFinite(w.x0) || typeof w.x0 !== "number" || reduce || !wanIsHop(w) || !(w.t < HOP_T)) return target;
+    var p = Math.min(1, Math.max(0, w.t / HOP_T));
+    return w.x0 + (target - w.x0) * p;
+  }
+
   // 今の見た目。reduce（動きを減らす設定）のときは、動きを止めて形だけ変える。
   function wanPose(w, width, reduce) {
     var tiptoe = typeof width === "number" && width < TIPTOE_W;
     var pose = { y: 0, tilt: 0, tail: 0, eyes: "normal", tiptoe: tiptoe };
     if (!wanValid(w)) return pose;
-    var hop = w.reaction === "perfect" || w.reaction === "cut";
-    if (hop && !reduce) {
+    if (wanIsHop(w) && !reduce) {
       var p = Math.min(1, Math.max(0, w.t / HOP_T));
       pose.y = w.rise * (1 - p) - 4 * HOP_H * p * (1 - p);
     }
@@ -383,7 +390,7 @@
     FIELD: FIELD, newGame: newGame, speedFor: speedFor, step: step,
     place: place, cameraOffset: cameraOffset, parseBest: parseBest, nextBest: nextBest,
     skyFor: skyFor, flagRow: flagRow, passedBest: passedBest,
-    topRow: topRow, wanRise: wanRise, wanTick: wanTick, wanPose: wanPose, wanLine: wanLine
+    topRow: topRow, wanTick: wanTick, wanX: wanX, wanPose: wanPose, wanLine: wanLine
   };
 })(globalThis);
 /* STACK-LOGIC-END */
@@ -425,7 +432,8 @@
   field.appendChild(confettiEl);
   var confettiTimer = null;
 
-  var WAN_INIT = { reaction: "none", t: 0, rise: 0, clock: 0 };
+  // 開いたとき・もう一度のとき：土台の真ん中（x=150）から最初の動く段へ飛び乗る
+  var WAN_INIT = { reaction: "hop", t: 0, rise: ROW_H, clock: 0, x0: L.FIELD / 2 };
   var wan = WAN_INIT;
   var wanDown = false;
   var wanShown = {}; // 最後に画面へ書いた値（変わったときだけ書くため）
@@ -497,15 +505,33 @@
     apply(value);
   }
 
+  // 犬の left（px）。段の真ん中 cx（場の幅 300 の座標）から 36px 引き、場の中に止める。
+  // 犬の描画とふきだしのしっぽの両方がこの値を使う（頭の中心は left + 23.5）。
+  var WAN_W = 60, WAN_LEFT_OFF = 36, WAN_HEAD_X = 23.5;
+  function wanLeftPx(cx) {
+    var fw = field.clientWidth;
+    return Math.max(0, Math.min(fw - WAN_W, cx / L.FIELD * fw - WAN_LEFT_OFF));
+  }
+
   // 犬を今の状態に合わせる。位置は一番上の段の真ん中の上
   function renderWan() {
     var top = state.layers[state.layers.length - 1];
     var row = L.topRow(state.score);
-    var pose = wanDown
-      ? { y: 0, tilt: 0, tail: 0, eyes: "normal", tiptoe: false }
-      : L.wanPose(wan, top.width, reducedMotion());
-    wanWrite("c", pct(top.x + top.width / 2), function (v) { behindEl.style.setProperty("--c", v); });
-    wanWrite("bottom", ((row + 1) * ROW_H - 5) + "px", function (v) { wanEl.style.bottom = v; });
+    var reduce = reducedMotion();
+    var pose, cx, standRow;
+    if (wanDown) {
+      // 終わったら一番上の段の上へ降りて転がる（left・bottom は CSS の transition で動く）
+      pose = { y: 0, tilt: 0, tail: 0, eyes: "normal", tiptoe: false };
+      cx = top.x + top.width / 2;
+      standRow = row + 1;
+    } else {
+      // 遊んでいる間は動く段の上に乗る。つま先立ちは乗っている段の幅で決める
+      pose = L.wanPose(wan, state.moving.width, reduce);
+      cx = L.wanX(wan, state.moving.x + state.moving.width / 2, reduce);
+      standRow = row + 2;
+    }
+    wanWrite("left", r2(wanLeftPx(cx)) + "px", function (v) { wanEl.style.left = v; });
+    wanWrite("bottom", (standRow * ROW_H - 5) + "px", function (v) { wanEl.style.bottom = v; });
     // 倒れている間の見た目は CSS（#wan.down）に任せるので、inline の transform は空にする
     wanWrite("transform", wanDown ? "" : "translateY(" + r2(pose.y) + "px) rotate(" + r2(pose.tilt) + "deg)",
       function (v) { wanEl.style.transform = v; });
@@ -524,13 +550,13 @@
   }
 
   // ふきだしは犬の頭の上。場の端では内側に寄せ、しっぽは寄せたあとでも犬の頭を指す。
-  // 犬の頭の中心は #wan の左から 23.5px（図の x=47 の半分）なので、頭の x は c−12.5。
+  // 犬の頭の中心は #wan の左から 23.5px（図の x=47 の半分）。終わったあとの犬は一番上の段の上にいる。
   var SAY_W = 160, SAY_BORDER = 2, SAY_TAIL_HALF = 7, SAY_TAIL_MARGIN = 12;
   function placeSay(top, row) {
     var fw = field.clientWidth;
-    var c = (top.x + top.width / 2) / L.FIELD * fw;
-    var left = Math.max(4, Math.min(fw - SAY_W - 4, c - 93));
-    var tip = Math.max(SAY_TAIL_MARGIN, Math.min(SAY_W - SAY_TAIL_MARGIN, c - 12.5 - left));
+    var head = wanLeftPx(top.x + top.width / 2) + WAN_HEAD_X;
+    var left = Math.max(4, Math.min(fw - SAY_W - 4, head - 80.5));
+    var tip = Math.max(SAY_TAIL_MARGIN, Math.min(SAY_W - SAY_TAIL_MARGIN, head - left));
     // ::after は枠の内側から数えるので、枠の太さとしっぽの半分を引く
     var tail = r2(tip - SAY_BORDER - SAY_TAIL_HALF) + "px";
     var bottom = ((row + 1) * ROW_H + 47) + "px";
@@ -579,6 +605,11 @@
     if (state.over) return;
     var prevScore = state.score;
     var row = state.layers.length;
+    var reduceNow = reducedMotion();
+    var wanX0 = L.wanX(wan, state.moving.x + state.moving.width / 2, reduceNow);
+    // 飛んでいる途中で置いたら、今の高さから跳び直す。世界の座標では立ち位置が 1 段（28px）上がるので、
+    // 新しい rise は 28 + 今の y（y は下向きが正）。つま先立ちの上げ幅は含めない（幅 300 で測る）。
+    var wanY0 = L.wanPose(wan, L.FIELD, reduceNow).y;
     var next = L.place(state);
     if (next === state) return;
     state = next;
@@ -596,9 +627,10 @@
       var flagNow = best - L.cameraOffset(state.score);
       if (flagNow >= 1) flagEl.style.bottom = (flagNow * ROW_H) + "px";
     }
+    // 飛び始めの x は、置く前の犬の今の位置（動く段の真ん中。飛んでいる途中ならその途中の位置）
     wan = {
       reaction: state.lastPerfect ? "perfect" : "cut", t: 0,
-      rise: ROW_H * L.wanRise(prevScore, state.score), clock: wan.clock
+      rise: ROW_H + wanY0, clock: wan.clock, x0: wanX0
     };
     renderLayers();
     if (passed) spawnConfetti();
@@ -707,7 +739,7 @@
 
   window.addEventListener("resize", function () {
     if (!state.over) keepFieldInView();
-    else renderWan(); // 終わったあとの向きの変化でも、ふきだしを場の中へ寄せ直す
+    renderWan(); // 犬の left は場の幅 px で決まるので、寄せ直す（ふきだしも）
   });
 
   document.addEventListener("keydown", function (e) {
